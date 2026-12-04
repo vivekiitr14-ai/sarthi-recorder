@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Sarthi Recorder</title>
+<style>
+:root{--navy:#0D1B2A;--or:#FF6B35;--ice:#F0F4F8;--line:#D6E0EB;--sub:#5B6B7F;--ok:#16a34a;--ok-lt:#f0fdf4;--warn:#B45309;--warn-lt:#FFFBEB;--err:#dc2626;--err-lt:#fef2f2}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:var(--ice);color:var(--navy);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+.wrap{max-width:480px;margin:0 auto;padding:14px 14px 120px}
+.hd{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.hd b{font-size:17px}.hd small{display:block;color:var(--sub);font-size:12px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:10px}
+h2{font-size:16px;margin-bottom:6px}p{color:var(--sub);font-size:14px}
+.btn{display:block;width:100%;border:0;border-radius:12px;padding:15px;font:700 16px system-ui;cursor:pointer}
+.go{background:var(--or);color:#fff}.go:disabled{background:#C9D3DD;color:#5B6B7F}
+.ghost{background:#fff;color:var(--navy);border:1.5px solid var(--line)}
+.end{background:var(--navy);color:#fff}
+.row{display:flex;gap:8px;align-items:center}
+.chk{display:flex;gap:10px;align-items:flex-start;padding:12px 0;font-size:14px}.chk input{width:22px;height:22px;flex:none;accent-color:var(--or)}
+.timer{font:800 40px/1 ui-monospace,Menlo,monospace;letter-spacing:1px}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--err);flex:none}.dot.on{animation:bl 1.2s infinite}
+@keyframes bl{50%{opacity:.25}}
+.meter{height:6px;background:#E8EFF6;border-radius:3px;overflow:hidden;margin-top:10px}.meter i{display:block;height:100%;width:0;background:var(--ok);transition:width .2s}
+.pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.pill{font-size:12px;font-weight:600;padding:4px 9px;border-radius:999px;background:#E8EFF6;color:var(--navy)}
+.pill.ok{background:var(--ok-lt);color:var(--ok)}.pill.warn{background:var(--warn-lt);color:var(--warn)}.pill.err{background:var(--err-lt);color:var(--err)}
+.pt{display:flex;gap:10px;align-items:center;padding:9px 0;border-top:1px solid #EEF2F6;font-size:14px}.pt:first-child{border-top:0}
+.st{flex:none;font-size:11px;font-weight:700;padding:3px 7px;border-radius:6px;background:#E8EFF6;color:var(--sub);min-width:74px;text-align:center}
+.s1{background:var(--warn-lt);color:var(--warn)}.s2{background:#E0F2FE;color:#0369A1}.s3{background:var(--ok-lt);color:var(--ok)}
+.ng{padding:10px 12px;border-radius:10px;margin-top:8px;font-size:14px;background:#F6F8FB;border-left:4px solid var(--line)}
+.ng.missing,.ng.half{border-color:var(--or);background:#FFF3EE}.ng.mismatch,.ng.risk{border-color:var(--err);background:var(--err-lt)}
+.ng.commit{border-color:var(--ok);background:var(--ok-lt)}.ng.audio{border-color:var(--warn);background:var(--warn-lt)}
+.banner{padding:10px 12px;border-radius:10px;font-size:13px;margin-bottom:10px;background:var(--warn-lt);color:var(--warn);font-weight:600}
+.banner.err{background:var(--err-lt);color:var(--err)}.banner.ok{background:var(--ok-lt);color:var(--ok)}
+.foot{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:12px 14px calc(12px + env(safe-area-inset-bottom))}
+.foot .in{max-width:480px;margin:0 auto;display:flex;gap:8px}.foot .btn{padding:14px}
+.hide{display:none!important}
+.muted{color:var(--sub);font-size:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hd"><div class="dot" id="hdDot" style="background:var(--or)"></div><div><b>Sarthi Visit Recorder</b><small id="hdSub">Loading</small></div></div>
+  <div id="bannerBox"></div>
+
+  <!-- 1. Start -->
+  <section id="vStart" class="hide">
+    <div class="card">
+      <h2 id="pxName"></h2>
+      <p id="pxSub"></p>
+    </div>
+    <div class="card">
+      <h2>Before you start</h2>
+      <p>Tell the partner: "Main yeh baat-cheet record kar raha hoon taaki meeting ke points sahi likhe jaayein. Theek hai?"</p>
+      <label class="chk"><input type="checkbox" id="consent"> <span>Partner agreed to the recording</span></label>
+      <p class="muted">Keep this screen open and the phone in your hand or on the table, not in a pocket.</p>
+    </div>
+    <div class="card"><h2>Talking points</h2><div id="ptListStart"></div></div>
+  </section>
+
+  <!-- 2. Live -->
+  <section id="vLive" class="hide">
+    <div class="card">
+      <div class="row"><div class="dot on" id="recDot"></div><div class="timer" id="timer">00:00</div><span style="flex:1"></span><span class="pill" id="pPaused">Recording</span></div>
+      <div class="meter"><i id="lvl"></i></div>
+      <div class="pills"><span class="pill" id="pSaved">0 min saved</span><span class="pill" id="pQueue">Upload: ok</span><span class="pill" id="pTips">Tips: starting</span></div>
+    </div>
+    <div class="card"><h2>Points</h2><div id="ptList"></div></div>
+    <div class="card" id="ngCard"><h2>Tips</h2><div id="ngList"><p>Tips show up after the first minute.</p></div></div>
+  </section>
+
+  <!-- 3. Ended -->
+  <section id="vEnd" class="hide">
+    <div class="card">
+      <h2 id="endTitle">Visit recorded</h2>
+      <p id="endText">Uploading the last minute.</p>
+      <div class="pills"><span class="pill" id="eSaved"></span><span class="pill" id="eSum">Summary: waiting</span></div>
+    </div>
+    <div class="card"><p>Go back to the Sarthi tab and open the review. You can submit even if the summary is not ready; the form opens with whatever is ready.</p></div>
+  </section>
+
+  <!-- 0. Cannot record -->
+  <section id="vFail" class="hide">
+    <div class="card"><h2 id="failTitle">Cannot record</h2><p id="failText"></p></div>
+    <div class="card"><p>The visit is not blocked. Go back to Sarthi and fill the audit form by hand.</p></div>
+  </section>
+</div>
+
+<div class="foot hide" id="footStart"><div class="in"><button class="btn go" id="bStart" disabled>Start recording</button></div></div>
+<div class="foot hide" id="footLive"><div class="in"><button class="btn ghost" id="bPause" style="flex:1">Pause</button><button class="btn end" id="bEnd" style="flex:2">End visit</button></div></div>
+<div class="foot hide" id="footEnd"><div class="in"><button class="btn go" id="bBack">Back to Sarthi</button></div></div>
+
+<script>
+(function(){
+'use strict';
+var $ = function(id){ return document.getElementById(id); };
+var H = {}; location.hash.slice(1).split('&').forEach(function(kv){ var i = kv.indexOf('='); if (i > 0) H[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); });
+// Keep the link out of the address bar history once read (it carries the visit token).
+try { history.replaceState(null, '', location.pathname); } catch (e) {}
+
+// A refresh or pull-down reload must not lose the visit: the link is kept on the phone after it is read.
+if (H.t) { try { localStorage.setItem('rec_last', JSON.stringify({ t: H.t, g: H.g || '', r: H.r || '', ps: H.ps || '' })); } catch (e) {} }
+else { try { var L0 = JSON.parse(localStorage.getItem('rec_last') || 'null'); if (L0) { H.t = L0.t; H.g = L0.g; H.r = L0.r; H.ps = L0.ps; } } catch (e) {} }
+var TOK = H.t || '', GW = H.g || '', BACK = H.r || '';
+var PIECE_MS = Math.max(2, Math.min(120, Number(H.ps) || 60)) * 1000;   // ps= only for tests
+var CTX = null;
+try { CTX = JSON.parse(decodeURIComponent(escape(atob(TOK.split('.')[0].replace(/-/g, '+').replace(/_/g, '/'))))); } catch (e) {}
+
+var ST = { phase: 'start', n: 0, startAt: 0, pausedMs: 0, pauseAt: 0, paused: false, sent: {}, live: null, total: 0, mime: '', ended: false, finalAsked: false };
+var DB = null, stream = null, rec = null, pieceStart = 0, pieceTimer = null, tick = null, lock = null, ac = null, an = null, silentFor = 0;
+var KEY = CTX ? 'rec_' + CTX.aid : '';
+
+function banner(text, kind){ $('bannerBox').innerHTML = text ? '<div class="banner ' + (kind || '') + '">' + esc(text) + '</div>' : ''; }
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+function show(v){ ['vStart', 'vLive', 'vEnd', 'vFail'].forEach(function(x){ $(x).classList.toggle('hide', x !== v); });
+  $('footStart').classList.toggle('hide', v !== 'vStart'); $('footLive').classList.toggle('hide', v !== 'vLive'); $('footEnd').classList.toggle('hide', v !== 'vEnd'); }
+function fail(title, text){ $('failTitle').textContent = title; $('failText').textContent = text; show('vFail'); $('hdSub').textContent = 'Not recording'; stopAll(); }
+function saveMeta(){ try { localStorage.setItem(KEY, JSON.stringify({ n: ST.n, startAt: ST.startAt, pausedMs: ST.pausedMs, ended: ST.ended, total: ST.total, sent: ST.sent, tok: TOK, gw: GW })); } catch (e) {} }
+
+// ── Local store: every minute is written to the phone before upload, so a dead network or server loses nothing ──
+function dbOpen(){ return new Promise(function(res){
+  try { var r = indexedDB.open('sarthi_rec', 1);
+    r.onupgradeneeded = function(){ r.result.createObjectStore('p'); };
+    r.onsuccess = function(){ res(r.result); }; r.onerror = function(){ res(null); };
+  } catch (e) { res(null); } }); }
+function dbPut(k, v){ return new Promise(function(res){ if (!DB) return res(false); try { var t = DB.transaction('p', 'readwrite'); t.objectStore('p').put(v, k); t.oncomplete = function(){ res(true); }; t.onerror = function(){ res(false); }; } catch (e) { res(false); } }); }
+function dbGet(k){ return new Promise(function(res){ if (!DB) return res(null); try { var q = DB.transaction('p').objectStore('p').get(k); q.onsuccess = function(){ res(q.result || null); }; q.onerror = function(){ res(null); }; } catch (e) { res(null); } }); }
+function dbDel(k){ return new Promise(function(res){ if (!DB) return res(); try { var t = DB.transaction('p', 'readwrite'); t.objectStore('p').delete(k); t.oncomplete = res; t.onerror = res; } catch (e) { res(); } }); }
+function dbKeys(){ return new Promise(function(res){ if (!DB) return res([]); try { var q = DB.transaction('p').objectStore('p').getAllKeys(); q.onsuccess = function(){ res(q.result || []); }; q.onerror = function(){ res([]); }; } catch (e) { res([]); } }); }
+var MEM = {};   // used only if IndexedDB is not available (private mode)
+
+// ── Upload queue: one upload at a time, oldest first, retries with back-off for as long as the page is open ──
+var Q = [], qBusy = false, qFails = 0, qTimer = null;
+function enqueue(n){ if (Q.indexOf(n) < 0 && !ST.sent[n]) { Q.push(n); Q.sort(function(a, b){ return a - b; }); } pump(); }
+function pump(){
+  if (qBusy || !Q.length) { qStatus(); return; }
+  if (!navigator.onLine) { qStatus(); return; }
+  if (!BR.ready) { bridgeKick(); qStatus('waiting for Sarthi'); clearTimeout(qTimer); qTimer = setTimeout(pump, 15000); return; }
+  qBusy = true; var n = Q[0];
+  (DB ? dbGet(KEY + '_' + n) : Promise.resolve(MEM[n] || null)).then(function(item){
+    if (!item) { Q.shift(); qBusy = false; return pump(); }
+    return blobB64(item.blob).then(function(b64){
+      return post({ op: 'piece', tok: TOK, n: n, mime: item.mime, b64: b64, dur: item.dur, at: item.at }, 90000);
+    }).then(function(r){
+      if (!r || !r.ok) throw new Error(r && r.err || 'NO_REPLY');
+      ST.sent[n] = 1; Q.shift(); qFails = 0; saveMeta();
+      if (DB) dbDel(KEY + '_' + n); else delete MEM[n];
+      onLive(r); qBusy = false; pump();
+    });
+  }).catch(function(e){
+    qBusy = false; qFails++;
+    var m = String(e && e.message || e);
+    if (/TOKEN_BAD|PIECE_BAD|PIECE_TOO_BIG|PIECE_EMPTY/.test(m)) { Q.shift(); qFails = 0; pump(); return; }  // cannot ever succeed: skip, keep the rest moving
+    var wait = Math.min(60000, [2000, 5000, 15000, 30000][Math.min(qFails - 1, 3)] || 60000);
+    qStatus('retry in ' + Math.round(wait / 1000) + 's');
+    clearTimeout(qTimer); qTimer = setTimeout(pump, wait);
+  });
+}
+function qStatus(extra){
+  var left = Q.length, el = $('pQueue');
+  if (!el) return;
+  if (!left) { el.textContent = 'Upload: ok'; el.className = 'pill ok'; }
+  else if (!navigator.onLine) { el.textContent = left + ' min waiting for network'; el.className = 'pill warn'; }
+  else { el.textContent = left + ' min to upload' + (extra ? ', ' + extra : ''); el.className = 'pill ' + (qFails > 2 ? 'warn' : ''); }
+  var saved = Object.keys(ST.sent).length;
+  $('pSaved').textContent = saved + ' min saved'; $('eSaved').textContent = saved + ' of ' + (ST.total || ST.n) + ' min uploaded';
+  if (ST.phase === 'end') endStatus();
+}
+window.addEventListener('online', function(){ qFails = 0; pump(); });
+window.addEventListener('offline', function(){ qStatus(); });
+
+// ── Link to Sarthi: a hidden frame of Sarthi's RecBridge page, signed in as the FRM. Requests go through it
+//    as messages; Sarthi runs them as the signed-in user, so no public server is needed. ──
+var BR = { frame: null, win: null, origin: '', ready: false, wait: {}, seq: 0, kicked: 0 };
+function fromBridge(src){
+  try { var w = BR.frame && BR.frame.contentWindow; if (!w) return false;
+    if (src === w) return true;
+    for (var i = 0; i < w.frames.length; i++) { if (src === w.frames[i]) return true; for (var j = 0; j < w.frames[i].frames.length; j++) if (src === w.frames[i].frames[j]) return true; }
+  } catch (e) {}
+  return false;
+}
+window.addEventListener('message', function(e){
+  var d = e.data; if (!d || d.__rec !== 1 || !fromBridge(e.source)) return;
+  if (d.ready) { BR.win = e.source; BR.origin = e.origin; BR.ready = true; linkStatus(); pump(); return; }
+  var w = BR.wait[d.id]; if (w) { delete BR.wait[d.id]; w(d.res); }
+});
+function bridgeStart(){
+  if (!GW) return;
+  BR.ready = false; BR.win = null; BR.kicked = Date.now();
+  if (BR.frame) BR.frame.remove();
+  var f = document.createElement('iframe'); f.src = GW; f.title = 'Sarthi link'; f.setAttribute('aria-hidden', 'true');
+  f.style.cssText = 'position:absolute;width:1px;height:1px;border:0;left:-9999px;top:0';
+  document.body.appendChild(f); BR.frame = f;
+  setTimeout(function(){ if (!BR.ready) linkStatus(); }, 20000);
+}
+function bridgeKick(){ if (!BR.ready && Date.now() - BR.kicked > 60000) bridgeStart(); }
+function linkStatus(){
+  if (BR.ready) { if (/Sarthi is not reachable/.test($('bannerBox').textContent)) banner(''); return; }
+  if (Date.now() - BR.kicked >= 19000) banner('Sarthi is not reachable from this page yet (not signed in, or no network). Recording still works: minutes stay on the phone and upload by themselves when Sarthi is reachable. If this stays, open Sarthi once in this same browser.', '');
+}
+function post(obj, timeoutMs){
+  return new Promise(function(res, rej){
+    if (!BR.ready || !BR.win) { bridgeKick(); return rej(new Error('NO_LINK')); }
+    var id = ++BR.seq, t = setTimeout(function(){ delete BR.wait[id]; rej(new Error('TIMEOUT')); }, timeoutMs || 60000);
+    BR.wait[id] = function(r){ clearTimeout(t); if (r && /^NET:/.test(r.err || '')) rej(new Error(r.err)); else res(r); };
+    try { BR.win.postMessage({ __rec: 1, id: id, req: obj }, BR.origin || '*'); } catch (e) { clearTimeout(t); delete BR.wait[id]; rej(e); }
+  });
+}
+function blobB64(b){ return new Promise(function(res, rej){ var fr = new FileReader(); fr.onload = function(){ res(String(fr.result).split(',')[1] || ''); }; fr.onerror = rej; fr.readAsDataURL(b); }); }
+
+// ── Live tips from the server. Missing or failed tips never stop the recording. ──
+var TIPS = { wait: '', ok: 'Tips: live', off: 'Tips: off', client: 'Tips: off', cool: 'Tips: paused (AI busy)', busy: 'Tips: paused (busy)', rpm: 'Tips: paused (limit)',
+  day: 'Tips: paused for today', limit: 'Tips: paused (limit)', down: 'Tips: paused (AI down)', nokey: 'Tips: off', net: 'Tips: paused', empty: 'Tips: paused', badjson: 'Tips: paused' };
+function onLive(r){
+  if (r.dup) return;
+  var tip = r.tips in TIPS ? TIPS[r.tips] : r.tips ? 'Tips: paused' : '';
+  if (tip) { $('pTips').textContent = tip; $('pTips').className = 'pill ' + (r.tips === 'ok' ? 'ok' : 'warn'); }
+  if (r.tips === 'ok' || !ST.live) ST.live = r;
+  else { ST.live.got = r.got; }
+  renderPts(); renderNudges();
+  if (ST.phase === 'end') endStatus();
+}
+var SL = ['Not yet', 'Raised', 'Reason heard', 'Fix agreed'];
+function renderPts(){
+  var pts = (CTX.pts || []).filter(function(p){ return p.k !== 'brief'; }), live = (ST.live && ST.live.pts) || {};
+  var html = pts.map(function(p){ var s = live[p.k] ? live[p.k].s : 0;
+    return '<div class="pt"><span class="st s' + s + '">' + SL[s] + '</span><span>' + esc(p.t) + '</span></div>'; }).join('') || '<p>No talking points.</p>';
+  $('ptList').innerHTML = html; $('ptListStart').innerHTML = html.replace(/<span class="st s\d">[^<]*<\/span>/g, '<span class="st">' + '&#8226;' + '</span>');
+}
+function renderNudges(){
+  var ng = (ST.live && ST.live.nudges) || [];
+  if (!ng.length) return;
+  $('ngList').innerHTML = ng.slice().reverse().slice(0, 4).map(function(x){ return '<div class="ng ' + esc(x.kind) + '">' + esc(x.text) + '</div>'; }).join('');
+  var top = ng[ng.length - 1];
+  if (top && top.n === ST.lastBuzz) return;
+  if (top && navigator.vibrate && /missing|mismatch|risk|half/.test(top.kind)) { try { navigator.vibrate(120); } catch (e) {} }
+  ST.lastBuzz = top && top.n;
+}
+
+// ── Recording: one standalone file per minute. A new recorder starts before the old one stops, so no gap. ──
+function pickMime(){
+  var c = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus'];
+  for (var i = 0; i < c.length; i++) { try { if (window.MediaRecorder && MediaRecorder.isTypeSupported(c[i])) return c[i]; } catch (e) {} }
+  return '';
+}
+function newRecorder(){
+  var r = ST.mime ? new MediaRecorder(stream, { mimeType: ST.mime, audioBitsPerSecond: 24000 }) : new MediaRecorder(stream);
+  var chunks = [], started = Date.now();
+  r.ondataavailable = function(e){ if (e.data && e.data.size) chunks.push(e.data); };
+  // Every 10 s the minute so far is also kept on the phone, so a crash or reload loses at most 10 s.
+  var partT = setInterval(function(){ if (chunks.length && DB) dbPut(KEY + '_part', { blob: new Blob(chunks, { type: (r.mimeType || ST.mime || 'audio/webm').split(';')[0] }), mime: (r.mimeType || ST.mime || 'audio/webm').split(';')[0], dur: Math.round((Date.now() - started) / 1000), at: started }); }, 10000);
+  r.onstop = function(){
+    clearInterval(partT); if (DB) dbDel(KEY + '_part');
+    var dur = Math.round((Date.now() - started) / 1000);
+    if (!chunks.length || dur < 1) return;
+    var blob = new Blob(chunks, { type: (r.mimeType || ST.mime || 'audio/webm').split(';')[0] });
+    var n = ++ST.n; saveMeta();
+    var item = { blob: blob, mime: blob.type, dur: dur, at: started };
+    (DB ? dbPut(KEY + '_' + n, item) : Promise.resolve(MEM[n] = item)).then(function(){ enqueue(n); });
+  };
+  r.onerror = function(){ banner('Recorder error. Tap Pause then Resume.', 'err'); };
+  r.start(1000);
+  return r;
+}
+function rotate(){
+  if (!rec || ST.paused) return;
+  var old = rec;
+  try { rec = newRecorder(); } catch (e) { rec = null; }
+  try { old.stop(); } catch (e) {}
+  if (!rec) { try { rec = newRecorder(); } catch (e) { banner('Recording stopped. Tap Resume.', 'err'); pause(true); } }
+}
+
+function start(){
+  if (!$('consent').checked) return;
+  $('bStart').disabled = true; $('bStart').textContent = 'Starting';
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) return fail('This browser cannot record', 'Open the link in Chrome on Android or Safari on iPhone.');
+  navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }).then(function(s){
+    stream = s; ST.mime = pickMime();
+    stream.getAudioTracks().forEach(function(t){ t.onended = onTrackEnd; });
+    ST.phase = 'live'; ST.startAt = ST.startAt || Date.now(); saveMeta();
+    rec = newRecorder(); pieceTimer = setInterval(rotate, PIECE_MS);
+    meter(); wake(); tick = setInterval(draw, 1000); draw();
+    show('vLive'); $('hdSub').textContent = 'Recording'; banner('');
+    renderPts();
+  }, function(e){
+    var m = String(e && e.name || e);
+    fail('Mic not allowed', m === 'NotAllowedError' ? 'The mic is blocked for this page. Allow it in the browser (lock icon, Site settings, Microphone) and open the link again.' : 'The mic could not start (' + m + ').');
+  });
+}
+function onTrackEnd(){
+  // A phone call or another app took the mic. Save what we have and try to get it back.
+  if (ST.phase !== 'live' || ST.paused) return;
+  banner('Mic was taken by another app. Trying to resume.', 'err');
+  pause(true);
+  setTimeout(function(){ if (ST.paused && ST.phase === 'live') resume(); }, 3000);
+}
+function pause(auto){
+  if (ST.paused) return;
+  ST.paused = true; ST.pauseAt = Date.now();
+  clearInterval(pieceTimer); try { rec && rec.stop(); } catch (e) {} rec = null;
+  if (stream) stream.getTracks().forEach(function(t){ t.onended = null; t.stop(); }); stream = null;
+  $('bPause').textContent = 'Resume'; $('pPaused').textContent = auto ? 'Stopped' : 'Paused'; $('pPaused').className = 'pill warn'; $('recDot').classList.remove('on');
+}
+function resume(){
+  if (!ST.paused) return;
+  navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }).then(function(s){
+    stream = s; stream.getAudioTracks().forEach(function(t){ t.onended = onTrackEnd; });
+    ST.pausedMs += Date.now() - ST.pauseAt; ST.paused = false; saveMeta();
+    rec = newRecorder(); pieceTimer = setInterval(rotate, PIECE_MS); meter();
+    $('bPause').textContent = 'Pause'; $('pPaused').textContent = 'Recording'; $('pPaused').className = 'pill'; $('recDot').classList.add('on'); banner('');
+  }, function(){ banner('Mic not available. Tap Resume again, or End visit.', 'err'); });
+}
+function draw(){
+  var ms = (ST.paused ? ST.pauseAt : Date.now()) - ST.startAt - ST.pausedMs, s = Math.max(0, Math.floor(ms / 1000));
+  $('timer').textContent = ('0' + Math.floor(s / 60)).slice(-2) + ':' + ('0' + s % 60).slice(-2);
+}
+function meter(){
+  try {
+    ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+    var src = ac.createMediaStreamSource(stream); an = ac.createAnalyser(); an.fftSize = 512; src.connect(an);
+    var buf = new Uint8Array(an.fftSize);
+    clearInterval(meter.t);
+    meter.t = setInterval(function(){
+      if (!an || ST.paused) return;
+      an.getByteTimeDomainData(buf); var sum = 0; for (var i = 0; i < buf.length; i++) { var v = (buf[i] - 128) / 128; sum += v * v; }
+      var rms = Math.sqrt(sum / buf.length); $('lvl').style.width = Math.min(100, Math.round(rms * 400)) + '%';
+      silentFor = rms < 0.01 ? silentFor + 0.5 : 0;
+      if (silentFor === 20) banner('No sound for 20 seconds. Is the phone in a pocket or the mic covered?', 'err');
+      if (silentFor === 0 && /No sound/.test($('bannerBox').textContent)) banner('');
+    }, 500);
+  } catch (e) {}
+}
+function wake(){ try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function(l){ lock = l; }, function(){}); } catch (e) {} }
+document.addEventListener('visibilitychange', function(){
+  if (document.visibilityState === 'visible') { if (ST.phase === 'live') wake(); pump(); }
+  else if (ST.phase === 'live' && !ST.paused) { ST.hiddenAt = Date.now(); }
+});
+
+function endVisit(){
+  if (!confirmEnd()) return;
+  ST.phase = 'end'; ST.ended = true;
+  clearInterval(pieceTimer); clearInterval(tick); clearInterval(meter.t);
+  var last = rec; rec = null;
+  var done = function(){
+    if (stream) stream.getTracks().forEach(function(t){ t.onended = null; t.stop(); }); stream = null;
+    try { lock && lock.release(); } catch (e) {}
+    setTimeout(function(){ ST.total = ST.n; saveMeta(); show('vEnd'); $('hdSub').textContent = 'Visit ended'; finish(); }, 300);
+  };
+  if (last && last.state !== 'inactive') { last.addEventListener('stop', function(){ setTimeout(done, 50); }); try { last.stop(); } catch (e) { done(); } } else done();
+}
+var endArmed = 0;
+function confirmEnd(){
+  if (Date.now() - endArmed < 4000) return true;
+  endArmed = Date.now(); $('bEnd').textContent = 'Tap again to end'; setTimeout(function(){ $('bEnd').textContent = 'End visit'; }, 4000); return false;
+}
+function stopAll(){ clearInterval(pieceTimer); clearInterval(tick); clearInterval(meter.t); try { rec && rec.stop(); } catch (e) {} if (stream) stream.getTracks().forEach(function(t){ t.stop(); }); }
+
+// After the end: tell the server how many minutes to expect, then ask for the summary once everything is uploaded.
+function finish(){
+  post({ op: 'end', tok: TOK, total: ST.total, consent: $('consent').checked ? 1 : 0 }, 30000).then(function(){}, function(){ setTimeout(finish, 15000); });
+  endStatus();
+}
+function endStatus(){
+  var left = Q.length, saved = Object.keys(ST.sent).length;
+  $('eSaved').textContent = saved + ' of ' + ST.total + ' min uploaded'; $('eSaved').className = 'pill ' + (left ? 'warn' : 'ok');
+  if (left) { $('endText').textContent = 'Uploading ' + left + ' more minute' + (left > 1 ? 's' : '') + '. Keep this tab open until it says done.'; return; }
+  $('endText').textContent = 'All minutes are uploaded. You can close this tab.';
+  if (!ST.finalAsked) {
+    ST.finalAsked = true; $('eSum').textContent = 'Summary: preparing';
+    post({ op: 'final', tok: TOK }, 180000).then(function(r){
+      var ok = r && r.ok && r.finalReady;
+      $('eSum').textContent = ok ? 'Summary: ready' : r && r.building ? 'Summary: preparing' : 'Summary: not ready, Sarthi will retry';
+      $('eSum').className = 'pill ' + (ok ? 'ok' : 'warn');
+      if (ok) { try { localStorage.removeItem(KEY); } catch (e) {} }
+    }, function(){ $('eSum').textContent = 'Summary: will retry'; $('eSum').className = 'pill warn'; ST.finalAsked = false; setTimeout(endStatus, 20000); });
+  }
+}
+
+// ── Boot: check the link, reopen an unfinished visit, resend anything left on the phone ──
+function boot(){
+  if (!CTX || !CTX.aid || !GW) { $('hdSub').textContent = 'Link not valid'; return fail('This link is not valid', 'Open the recorder again from Sarthi.'); }
+  $('hdSub').textContent = CTX.frmName || CTX.frm || '';
+  $('pxName').textContent = CTX.pn || CTX.px; $('pxSub').textContent = [CTX.px, CTX.city].filter(Boolean).join(' \u00b7 ');
+  renderPts();
+  $('consent').addEventListener('change', function(){ $('bStart').disabled = !this.checked; });
+  $('bStart').addEventListener('click', start);
+  $('bPause').addEventListener('click', function(){ ST.paused ? resume() : pause(false); });
+  $('bEnd').addEventListener('click', endVisit);
+  $('bBack').addEventListener('click', function(){ if (BACK) location.href = BACK; else { try { window.close(); } catch (e) {} banner('Switch back to the Sarthi tab.', 'ok'); } });
+  dbOpen().then(function(db){
+    DB = db;
+    var old = null; try { old = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) {}
+    if (old) { ST.n = old.n || 0; ST.sent = old.sent || {}; ST.startAt = old.startAt || 0; ST.pausedMs = old.pausedMs || 0; ST.total = old.total || 0; ST.ended = !!old.ended; }
+    return dbGet(KEY + '_part');
+  }).then(function(part){
+    // A minute cut short by a reload or crash becomes its own piece.
+    if (!part) return dbKeys();
+    var n = ++ST.n; saveMeta();
+    return dbPut(KEY + '_' + n, part).then(function(){ return dbDel(KEY + '_part'); }).then(dbKeys);
+  }).then(function(keys){
+    var mine = keys.filter(function(k){ return String(k).indexOf(KEY + '_') === 0; }).map(function(k){ return Number(String(k).slice(KEY.length + 1)); }).filter(function(n){ return n > 0; });
+    mine.forEach(function(n){ enqueue(n); });
+    if (ST.ended) { ST.phase = 'end'; show('vEnd'); $('hdSub').textContent = 'Visit ended'; endStatus(); return; }
+    if (ST.n > 0) banner('This visit was interrupted. ' + ST.n + ' min were kept. Tick consent and Start to continue recording.', 'ok');
+    show('vStart');
+    if (Date.now() > Number(CTX.exp || 0)) { $('bStart').disabled = true; banner('This link has expired. Open the recorder again from Sarthi.', 'err'); }
+  });
+  // Open the link to Sarthi. Only informs; recording never waits for it.
+  bridgeStart();
+}
+window.addEventListener('beforeunload', function(e){ if (ST.phase === 'live' || Q.length) { e.preventDefault(); e.returnValue = ''; } });
+boot();
+})();
+</script>
+</body>
+</html>
