@@ -98,7 +98,7 @@ h2{font-size:16px;margin-bottom:6px}p{color:var(--sub);font-size:14px}
 (function(){
 'use strict';
 var $ = function(id){ return document.getElementById(id); };
-var H = {}; location.hash.slice(1).split('&').forEach(function(kv){ var i = kv.indexOf('='); if (i > 0) H[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); });
+var H = {}; (location.search.slice(1) + '&' + location.hash.slice(1)).split('&').forEach(function(kv){ var i = kv.indexOf('='); if (i > 0) H[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); });
 // Keep the link out of the address bar history once read (it carries the visit token).
 try { history.replaceState(null, '', location.pathname); } catch (e) {}
 
