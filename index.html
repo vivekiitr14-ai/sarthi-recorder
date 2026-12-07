@@ -35,7 +35,8 @@ h2{font-size:16px;margin-bottom:6px}p{color:var(--sub);font-size:14px}
 .s1{background:var(--warn-lt);color:var(--warn)}.s2{background:#E0F2FE;color:#0369A1}.s3{background:var(--ok-lt);color:var(--ok)}
 .ng{padding:10px 12px;border-radius:10px;margin-top:8px;font-size:14px;background:#F6F8FB;border-left:4px solid var(--line)}
 .ng.half,.ng.missing{border-color:var(--or);background:#FFF3EE}.ng.mismatch,.ng.risk{border-color:var(--err);background:var(--err-lt)}
-.ng.commitment{border-color:var(--ok);background:var(--ok-lt)}.ng.concern{border-color:var(--warn);background:var(--warn-lt)}
+.ng.commitment{border-color:var(--ok);background:var(--ok-lt)}.ng.next{border-color:var(--navy);background:#EEF4FB}
+.heard{margin-top:10px;font-size:12px;color:var(--sub);line-height:1.35;max-height:3.2em;overflow:hidden}.ng.concern{border-color:var(--warn);background:var(--warn-lt)}
 .banner{padding:10px 12px;border-radius:10px;font-size:13px;margin-bottom:10px;background:var(--warn-lt);color:var(--warn);font-weight:600}
 .banner.err{background:var(--err-lt);color:var(--err)}.banner.ok{background:var(--ok-lt);color:var(--ok)}
 .steps div{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid #EEF2F6;font-size:14px}.steps div:first-child{border-top:0}
@@ -67,7 +68,7 @@ h2{font-size:16px;margin-bottom:6px}p{color:var(--sub);font-size:14px}
       <div class="meter"><i id="lvl"></i></div>
       <div class="pills"><span class="pill" id="pAudio">Audio: saving</span><span class="pill" id="pAI">AI: connecting</span></div>
     </div>
-    <div class="card"><h2>Now</h2><div id="tips"><p>Start with the overall numbers. Tips appear as the talk goes on.</p></div></div>
+    <div class="card"><h2>Now</h2><div id="tips"><p>Start with the overall numbers.</p></div><p class="heard" id="heard">The AI shows here what it hears.</p></div>
     <div class="card"><h2>Points</h2><div id="ptLive"></div></div>
   </section>
 
@@ -105,7 +106,7 @@ var LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);           // t
 if (LOCAL && window.REC_TEST) Object.keys(window.REC_TEST).forEach(function(k){ if (H[k] == null) H[k] = window.REC_TEST[k]; });
 var AU = String(H.au || '').split('|').filter(Boolean), RS = H.rs || '', BACK = H.r || '', LK = H.lk || '', MODEL = H.m || '';
 var LIVE_WS = (LOCAL && H.lw) || 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
-var FLUSH_MS = (LOCAL && Number(H.fl) * 1000) || 20000;      // ask the AI to look at what it has after this much talk without a pause
+var TURN_MS = (LOCAL && Number(H.fl) * 1000) || 10000;       // non-stop talk is cut into pieces this long, so the AI answers while people still talk
 var SLICE_MS = (LOCAL && Number(H.ts)) || 5000;              // recorder hands over audio this often
 var CHUNK = (LOCAL && Number(H.uc)) || 256 * 1024;            // Drive takes uploads in 256 KB steps (the last one may be any size)
 var KEY = CTX && CTX.aid ? 'lv_' + CTX.aid : '';
@@ -149,7 +150,7 @@ function dropUpTo(p, upto){
 }
 
 // ════ Upload: straight into Drive with the link Sarthi made. One request at a time, oldest part first. ════
-var UP = { busy: false, t: 0, fails: 0 };
+var UP = { busy: false, t: 0, fails: 0 }, DG = { range: '', unconfirmed: 0, calls: 0, firstCallSec: -1 };
 function pump(){
   clearTimeout(UP.t);
   if (UP.busy || !navigator.onLine) { uiAudio(); return; }
@@ -165,7 +166,11 @@ function pump(){
     if (have < n) throw new Error('missing audio on the phone (' + have + ' of ' + n + ')');
     var range = n > 0 ? 'bytes ' + off + '-' + (off + n - 1) + '/' + (last ? total : '*') : 'bytes */' + total;
     return fetch(AU[p - 1], { method: 'PUT', headers: { 'Content-Range': range }, body: new Blob(parts, { type: S.mime || 'audio/webm' }) }).then(function(r){
-      if (r.status === 308) { var g = /bytes=0-(\d+)/.exec(r.headers.get('Range') || ''); S.ack[p] = g ? Number(g[1]) + 1 : off + n; }
+      if (r.status === 308) {
+        var rg = r.headers.get('Range'), g = /bytes=0-(\d+)/.exec(rg || ''); DG.range = rg === null ? 'hidden' : 'seen';
+        S.ack[p] = g ? Number(g[1]) + 1 : rg === null ? off + n : 0;
+        if (last && !g && rg === null) { DG.unconfirmed++; resync(p); }                  // the closing request did not close the file: ask Drive where it is
+      }
       else if (r.ok) { S.ack[p] = total; S.fin[p] = 1; }
       else if (r.status === 404 || r.status === 410) { S.bad[p] = 1; banner('The upload link for part ' + p + ' expired. This part stays on the phone.', 'err'); }
       else throw new Error('HTTP ' + r.status);
@@ -179,7 +184,8 @@ function pump(){
 }
 function resync(p){ fetch(AU[p - 1], { method: 'PUT', headers: { 'Content-Range': 'bytes */' + (S.done[p] ? S.rec[p] : '*') } }).then(function(r){
   if (r.status === 308) { var g = /bytes=0-(\d+)/.exec(r.headers.get('Range') || ''); if (g) { S.ack[p] = Number(g[1]) + 1; save(); } } else if (r.ok) { S.fin[p] = 1; S.ack[p] = S.rec[p]; save(); } }, function(){}); }
-function pendingBytes(){ var n = 0; for (var i = 1; i <= AU.length; i++) if (!S.fin[i] && !S.bad[i]) n += (S.rec[i] || 0) - (S.ack[i] || 0); return n; }
+// A finished part counts as saved only when Drive has closed the file (answered 200), never on our own count.
+function pendingBytes(){ var n = 0; for (var i = 1; i <= AU.length; i++) if (!S.fin[i] && !S.bad[i] && (S.rec[i] || 0) > 0) n += Math.max(S.done[i] ? 1 : 0, (S.rec[i] || 0) - (S.ack[i] || 0)); return n; }
 function uiAudio(){
   var left = pendingBytes(), mb = function(b){ return (b / 1048576).toFixed(1) + ' MB'; };
   if (!navigator.onLine) pill('pAudio', 'Audio: on phone, no network', 'warn');
@@ -233,7 +239,7 @@ function pause(){
   if (S.phase !== 'live') return;
   S.phase = 'paused'; S.pauseAt = Date.now(); save(true);
   try { mr && mr.state === 'recording' && mr.pause(); } catch (e) {}
-  live.flush(); $('bPause').textContent = 'Resume'; pill('pRec', 'Paused', 'warn'); $('recDot').classList.remove('on'); draw();
+  LV.talking = false; live.end(); $('bPause').textContent = 'Resume'; pill('pRec', 'Paused', 'warn'); $('recDot').classList.remove('on'); draw();
 }
 function resume(){
   if (S.phase !== 'paused') return;
@@ -246,7 +252,7 @@ function wake(){ try { if (navigator.wakeLock) navigator.wakeLock.request('scree
 document.addEventListener('visibilitychange', function(){ if (document.visibilityState === 'visible') { if (S.phase === 'live' || S.phase === 'paused') { wake(); try { ac && ac.state !== 'running' && ac.state !== 'closed' && ac.resume(); } catch (e) {} } pump(); live.kick(); } });
 
 // The live tap: mic to 16 kHz speech frames. Silence is not sent (saves AI use); a pause in talk tells the AI to look.
-var LV = { buf: [], frame: new Int16Array(1600), fi: 0, acc: 0, accN: 0, floor: 0.004, talkUntil: 0, talking: false, pre: [], lastLook: 0, silentFrom: Date.now(), level: 0 };
+var LV = { frame: new Int16Array(1600), fi: 0, acc: 0, accN: 0, floor: 0.004, talkUntil: 0, talking: false, turnAt: 0, pre: [], silentFrom: Date.now(), level: 0 };
 function startTap(){
   try {
     if (!ac || ac.state === 'closed') ac = new (window.AudioContext || window.webkitAudioContext)();
@@ -269,29 +275,33 @@ function onPcm(f){
 function frameReady(fr){
   var s = 0; for (var i = 0; i < fr.length; i++) s += (fr[i] / 32768) * (fr[i] / 32768);
   var rms = Math.sqrt(s / fr.length), now = Date.now(); LV.level = rms;
-  LV.floor = rms < LV.floor ? rms : LV.floor * 1.003;                                 // slow-rising noise floor
-  var speech = rms > Math.max(0.012, LV.floor * 3);
-  if (speech) { LV.talkUntil = now + 1500; LV.silentFrom = 0; } else if (!LV.silentFrom) LV.silentFrom = now;
-  if (S.phase !== 'live') return;
+  LV.floor = rms < LV.floor ? rms : LV.floor * 1.002;                                 // slow-rising noise floor
+  // Low bar on purpose: a phone on the table hears soft voices. Only near-silence is held back (that is where the saving is).
+  var speech = rms > Math.max(0.0035, LV.floor * 2.2);
+  if (speech) { LV.talkUntil = now + 1200; LV.silentFrom = 0; } else if (!LV.silentFrom) LV.silentFrom = now;
+  if (S.phase !== 'live') { if (LV.talking) { LV.talking = false; live.end(); } return; }
   if (now < LV.talkUntil) {
-    if (!LV.talking) { LV.talking = true; LV.pre.forEach(function(p){ live.audio(p); }); LV.pre = []; LV.lastLook = Math.max(LV.lastLook, now); }
+    if (!LV.talking) { LV.talking = true; LV.turnAt = now; live.start(); LV.pre.forEach(function(p){ live.audio(p); }); LV.pre = []; }
     live.audio(fr);
-    if (now - Math.max(LV.lastLook, live.lastTurn) > FLUSH_MS) { LV.lastLook = now; live.flush(); }
+    if (now - LV.turnAt > TURN_MS) { live.end(); live.start(); LV.turnAt = now; }      // nobody paused: close this piece so the AI looks at it now
   } else {
-    if (LV.talking) { LV.talking = false; LV.lastLook = now; live.flush(); }
-    LV.pre.push(fr); if (LV.pre.length > 3) LV.pre.shift();                          // 0.3 s before speech, so first words are not cut
+    if (LV.talking) { LV.talking = false; live.end(); }                                  // a pause: the AI looks at what was said
+    LV.pre.push(fr); if (LV.pre.length > 5) LV.pre.shift();                            // 0.5 s before speech, so first words are not cut
   }
 }
 
 // ════ Gemini Live: point progress and tips. Recording never waits for it. ════
 var live = (function(){
-  var ws = null, ready = false, q = [], retry = 0, t = 0, off = !LK || !window.WebSocket, cur = '', curAt = 0, lastTx = 0, stopped = false;
-  var api = { lastTurn: 0, ignored: 0 };
+  var ws = null, ready = false, q = [], retry = 0, t = 0, off = !LK || !window.WebSocket, cur = '', curAt = 0, lastTx = 0, stopped = false, inAct = false;
+  var api = { lastTurn: 0, ignored: 0, turns: 0 };
   function st(text, kind){ pill('pAI', text, kind); }
   function b64(fr){ var u = new Uint8Array(fr.buffer, fr.byteOffset, fr.byteLength), s = ''; for (var i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
   function send(o){ if (ws && ready && ws.readyState === 1) { ws.send(JSON.stringify(o)); return true; } return false; }
+  // The phone marks where each piece of talk starts and ends; the AI answers at every end.
+  // While the link is down, audio waits in a queue (up to 60 s) and is sent as one piece when it is back.
+  api.start = function(){ if (off || inAct) return; inAct = true; send({ realtimeInput: { activityStart: {} } }); };
+  api.end = function(){ if (off || !inAct) return; inAct = false; if (send({ realtimeInput: { activityEnd: {} } })) api.turns++; };
   api.audio = function(fr){ if (off) return; var m = { realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data: b64(fr) } } }; if (!send(m)) { q.push(m); if (q.length > 600) q.shift(); } };
-  api.flush = function(){ if (!off) send({ realtimeInput: { audioStreamEnd: true } }); };
   api.connect = function(){
     if (off) { st(LK ? 'AI: off on this phone' : 'AI: off (recording only)', 'warn'); return; }
     if (stopped || ws) return;
@@ -312,17 +322,25 @@ var live = (function(){
   function endLine(){ if (cur.trim()) { S.lines.push({ s: Math.max(0, secs() - 2), x: cur.trim() }); if (S.lines.length > 3000) S.lines.shift(); save(); } cur = ''; }
   function onMsg(txt){
     var m; try { m = JSON.parse(txt); } catch (e) { return; }
-    if (m.setupComplete) { ready = true; retry = 0; st('AI: listening', 'ok'); var b = q; q = []; b.forEach(function(x){ send(x); }); return; }
+    if (m.setupComplete) {
+      ready = true; retry = 0; st('AI: listening', 'ok');
+      var b = q; q = [];
+      if (b.length || inAct) send({ realtimeInput: { activityStart: {} } });           // a new link knows nothing of the piece in progress
+      b.forEach(function(x){ send(x); });
+      if (b.length && !inAct) { send({ realtimeInput: { activityEnd: {} } }); api.turns++; }
+      return;
+    }
     if (m.sessionResumptionUpdate && m.sessionResumptionUpdate.newHandle) { S.handle = m.sessionResumptionUpdate.newHandle; save(); }
     if (m.usageMetadata) { S.tok += Number(m.usageMetadata.totalTokenCount) || 0; }
     if (m.goAway) { var old = ws; ws = null; ready = false; endLine(); try { old.close(); } catch (e) {} api.connect(); return; }   // Google's 10-minute limit: carry on with the saved handle
     var sc = m.serverContent;
     if (sc) {
-      if (sc.inputTranscription && sc.inputTranscription.text) { cur += sc.inputTranscription.text; curAt = Date.now(); lastTx = Date.now(); }
+      if (sc.inputTranscription && sc.inputTranscription.text) { cur += sc.inputTranscription.text; curAt = Date.now(); lastTx = Date.now(); heard(cur); }
       if (sc.turnComplete || sc.generationComplete) { api.lastTurn = Date.now(); endLine(); }
     }
     if (m.toolCall) {
       var calls = m.toolCall.functionCalls || [];
+      DG.calls += calls.length; if (DG.firstCallSec < 0 && calls.length) DG.firstCallSec = secs();
       calls.forEach(apply);
       send({ toolResponse: { functionResponses: calls.map(function(f){ return { id: f.id, name: f.name, response: { ok: true } }; }) } });
       renderPts(); tips();
@@ -361,24 +379,30 @@ function renderPts(){
   }).join('') || '<p>No talking points.</p>';
   $('ptLive').innerHTML = html; $('ptStart').innerHTML = html.replace(/<span class="st s\d">[^<]*<\/span>/g, '<span class="st">&#8226;</span>');
 }
-// Tips are plain rules on the point progress: no extra AI calls.
+// Tips are plain rules on the point progress: no extra AI calls. Most urgent first, at most 3.
+var HALF_MS = 20000;
 function tips(){
   if (S.phase !== 'live' && S.phase !== 'paused') return;
-  var now = Date.now(), min = secs() / 60, out = [];
-  S.flags.slice(-3).reverse().forEach(function(f){
-    if (now - f.at > 5 * 60000) return;
-    out.push({ k: f.kind, t: f.kind === 'mismatch' ? 'Partner disputes: ' + f.text + '. Note his number, check the data later.' : f.kind === 'risk' ? 'Risk: ' + f.text : f.kind === 'commitment' ? 'Commitment: ' + f.text : 'Concern: ' + f.text + '. Note it, do not argue now.' });
+  var now = Date.now(), out = [], all = CTX.pts || [], pts = all.filter(function(p){ return p.k !== 'brief'; }), st = function(k){ return S.pts[k] || { s: 0 }; };
+  S.flags.slice(-2).reverse().forEach(function(f){
+    if (now - f.at > 120000) return;
+    out.push({ k: f.kind, t: f.kind === 'mismatch' ? 'Partner disputes: ' + f.text + '. Note his number, check the data later.' : f.kind === 'risk' ? 'Risk: ' + f.text : f.kind === 'commitment' ? 'Commitment: ' + f.text + '. Repeat it back to him.' : 'Concern: ' + f.text + '. Note it, do not argue now.' });
   });
-  (CTX.pts || []).forEach(function(p){
-    if (p.k === 'brief') return;
-    var c = S.pts[p.k] || { s: 0 }, age = (now - (c.at || now)) / 1000;
-    if (c.s === 1 && age > 60) out.push({ k: 'half', t: p.t + ': ask why. ' + (p.q || '') });
-    else if (c.s === 2 && age > 60) out.push({ k: 'half', t: p.t + ': agree a fix' + (p.a && p.a[0] ? ', e.g. ' + p.a[0] : '') + '.' });
-    else if (!c.s && min >= 6) out.push({ k: 'missing', t: 'Not discussed yet: ' + p.t + '. Ask: ' + (p.q || '') });
+  pts.forEach(function(p){
+    var c = st(p.k), age = now - (c.at || now);
+    if (c.s === 1 && age > HALF_MS) out.push({ k: 'half', t: p.t + ': ask why. ' + (p.q || '') });
+    else if (c.s === 2 && age > HALF_MS) out.push({ k: 'half', t: p.t + ': agree a fix' + (p.a && p.a[0] ? ', e.g. ' + p.a[0] : '') + '.' });
   });
-  $('tips').innerHTML = out.length ? out.slice(0, 4).map(function(x){ return '<div class="ng ' + esc(x.k) + '">' + esc(x.t) + '</div>'; }).join('')
-    : '<p>' + (min < 1 ? 'Start with the overall numbers. Tips appear as the talk goes on.' : 'On track. Keep going point by point.') + '</p>';
+  var br = all.filter(function(p){ return p.k === 'brief'; })[0], nx = pts.filter(function(p){ return !st(p.k).s; })[0];
+  if (br && !st('brief').s && secs() < 120) out.push({ k: 'next', t: 'Start: ' + (br.f || 'share the overall numbers') + '.' });
+  else if (nx) out.push({ k: 'next', t: 'Next: ' + nx.t + (nx.f ? ' (' + nx.f + ')' : '') + (nx.q ? '. Ask: ' + nx.q : '') });
+  else if (pts.length && pts.every(function(p){ return st(p.k).s >= 3; })) out.push({ k: 'commitment', t: 'All points have a fix. Close: repeat his commitments and the date you will check.' });
+  var left = pts.filter(function(p){ return st(p.k).s < 3; }).length;
+  if (secs() > 600 && left >= 2) out.push({ k: 'missing', t: left + ' points still open after ' + Math.floor(secs() / 60) + ' min.' });
+  var html = out.slice(0, 3).map(function(x){ return '<div class="ng ' + esc(x.k) + '">' + esc(x.t) + '</div>'; }).join('');
+  if ($('tips').innerHTML !== html) $('tips').innerHTML = html || '<p>On track. Keep going point by point.</p>';
 }
+function heard(t){ var e = $('heard'); t = String(t || '').trim(); if (t) e.textContent = 'Heard: ' + (t.length > 140 ? '...' + t.slice(-140) : t); }
 var silentWarn = false;
 function draw(){
   var t = secs(); $('timer').textContent = ('0' + Math.floor(t / 60)).slice(-2) + ':' + ('0' + t % 60).slice(-2);
@@ -388,7 +412,7 @@ function draw(){
     if (quiet && !silentWarn) { silentWarn = true; banner('No sound for 20 seconds. Is the phone in a pocket or the mic covered?', ''); }
     if (!quiet && silentWarn) { silentWarn = false; banner(''); }
   }
-  if (t % 5 === 0) tips();
+  if (t % 2 === 0) tips();
 }
 
 // ════ End: close the audio file, save the notes, go back to Sarthi in this same tab ════
@@ -398,7 +422,7 @@ function endVisit(){
   if (S.phase === 'paused') { S.pausedMs += Date.now() - S.pauseAt; S.pauseAt = 0; }
   S.phase = 'ending'; S.endAt = Date.now(); save(true);
   clearInterval(tick);
-  live.flush();
+  LV.talking = false; live.end();
   var stopAll = function(){ live.stop(); try { lock && lock.release(); } catch (e) {} try { ac && ac.close(); } catch (e) {} if (stream) stream.getTracks().forEach(function(t){ t.stop(); }); };
   if (mr && mr.state !== 'inactive') { try { mr.stop(); } catch (e) { S.done[S.part] = 1; } } else { S.done[S.part] = 1; }
   setTimeout(stopAll, 2500);                                             // the last words reach the AI before it closes
@@ -408,7 +432,8 @@ function endVisit(){
 function result(){
   return { v: 1, aid: CTX.aid, secs: secs(), pts: S.pts, flags: S.flags.map(function(f){ return { kind: f.kind, text: f.text, quote: f.quote, t: f.t }; }),
     lines: S.lines, parts: AU.map(function(u, i){ return { p: i + 1, bytes: S.rec[i + 1] || 0, saved: !!S.fin[i + 1] }; }).filter(function(x){ return x.bytes; }),
-    mime: S.mime, model: MODEL, aiTokens: S.tok, aiIgnored: live.ignored, ua: navigator.userAgent.slice(0, 120) };
+    mime: S.mime, model: MODEL, aiTokens: S.tok, aiIgnored: live.ignored, ua: navigator.userAgent.slice(0, 120),
+    diag: { turns: live.turns, calls: DG.calls, firstCallSec: DG.firstCallSec, range: DG.range, unconfirmed: DG.unconfirmed, sr: ac ? ac.sampleRate : 0, floor: Math.round(LV.floor * 10000) / 10000 } };
 }
 var rsFails = 0;
 function sendResult(){
@@ -427,6 +452,12 @@ function endUi(){
   $('endText').textContent = audioOk && notesOk ? 'Opening the form in Sarthi.' : 'Keep this page open until both say Saved. If you have to go, the audio stays on this phone and uploads when you open this page again.';
   if (audioOk && notesOk && S.phase !== 'done') { S.phase = 'done'; save(true); setTimeout(back, 1200); }
 }
+// Leaving before the audio is saved needs a second tap: what is left stays on this phone until the page is opened again.
+var backArm = 0;
+function backTap(){
+  if (S.phase !== 'done' && pendingBytes() > 0 && Date.now() - backArm > 5000) { backArm = Date.now(); $('bBack').textContent = 'Audio not saved yet. Tap again to leave'; setTimeout(function(){ $('bBack').textContent = 'Back to Sarthi'; }, 5000); return; }
+  back();
+}
 function back(){ if (BACK) location.href = BACK + (BACK.indexOf('?') >= 0 ? '&' : '?') + 'done=' + encodeURIComponent(CTX.aid); else banner('Go back to Sarthi to open the form.', 'ok'); }
 
 // ════ Boot ════
@@ -440,7 +471,7 @@ function boot(){
   $('bStart').onclick = start;
   $('bPause').onclick = function(){ S.phase === 'paused' ? resume() : pause(); };
   $('bEnd').onclick = endVisit;
-  $('bBack').onclick = back;
+  $('bBack').onclick = backTap;
   dbOpen().then(function(db){
     DB = db;
     if (S.phase === 'ending' || S.phase === 'done') { show('vEnd'); $('hdSub').textContent = 'Visit ended'; for (var i = 1; i <= AU.length; i++) if (S.rec[i]) S.done[i] = 1; S.phase = 'ending'; save(true); pump(); sendResult(); endUi(); return; }
