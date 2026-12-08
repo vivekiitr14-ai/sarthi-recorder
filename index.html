@@ -351,11 +351,17 @@ var live = (function(){
     var a = f.args || {}, now = Date.now();
     if (now - lastTx > 60000 || !String(a.quote || '').trim()) { api.ignored++; return; }
     if (f.name === 'update_point') {
-      var p = (CTX.pts || []).filter(function(x){ return x.k === a.k; })[0], s = Math.max(1, Math.min(3, Number(a.state) || 0));
+      var all = CTX.pts || [], own = function(pt, list, v){ return v && (pt[list] || []).indexOf(v) >= 0; };
+      // A reason or fix that is an option of another point belongs to that point (the AI sometimes files it under the wrong one).
+      var p = all.filter(function(x){ return x.k === a.k; })[0];
+      if (p && ((a.fix && !own(p, 'a', a.fix)) || (a.cause && !own(p, 'c', a.cause)))) {
+        var q = all.filter(function(x){ return own(x, 'a', a.fix) || own(x, 'c', a.cause); })[0]; if (q) p = q;
+      }
       if (!p) { api.ignored++; return; }
-      var c = S.pts[a.k] || { s: 0 };
+      var k = p.k, s = Math.max(1, Math.min(3, Number(a.state) || 0)), c = S.pts[k] || { s: 0 };
       if (s < c.s && !a.cause && !a.fix) return;
-      S.pts[a.k] = { s: Math.max(c.s, s), cause: String(a.cause || c.cause || '').slice(0, 160), fix: String(a.fix || c.fix || '').slice(0, 160), quote: String(a.quote).slice(0, 200), at: s > c.s ? now : (c.at || now), t: secs() };
+      // The first reason and fix heard are kept: a later, weaker mention must not overwrite them.
+      S.pts[k] = { s: Math.max(c.s, s), cause: String(c.cause || a.cause || '').slice(0, 160), fix: String(c.fix || a.fix || '').slice(0, 160), quote: String(c.quote && c.s >= s ? c.quote : a.quote).slice(0, 200), at: s > c.s ? now : (c.at || now), t: secs() };
     } else if (f.name === 'flag') {
       var text = String(a.text || '').trim().slice(0, 200); if (!text) return;
       if (S.flags.some(function(x){ return x.text.toLowerCase() === text.toLowerCase(); })) return;
