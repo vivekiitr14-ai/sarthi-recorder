@@ -292,16 +292,23 @@ function frameReady(fr){
 
 // ════ Gemini Live: point progress and tips. Recording never waits for it. ════
 var live = (function(){
-  var ws = null, ready = false, q = [], retry = 0, t = 0, off = !LK || !window.WebSocket, cur = '', curAt = 0, lastTx = 0, stopped = false, inAct = false;
+  var ws = null, ready = false, hold = [], retry = 0, t = 0, off = !LK || !window.WebSocket, cur = '', curAt = 0, lastTx = 0, stopped = false;
+  var talk = false, open = false, busy = false, busyT = 0;   // talk: people are talking now; open: a piece is open at Google; busy: Google is still answering the last piece
   var api = { lastTurn: 0, ignored: 0, turns: 0 };
   function st(text, kind){ pill('pAI', text, kind); }
   function b64(fr){ var u = new Uint8Array(fr.buffer, fr.byteOffset, fr.byteLength), s = ''; for (var i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
   function send(o){ if (ws && ready && ws.readyState === 1) { ws.send(JSON.stringify(o)); return true; } return false; }
   // The phone marks where each piece of talk starts and ends; the AI answers at every end.
-  // While the link is down, audio waits in a queue (up to 60 s) and is sent as one piece when it is back.
-  api.start = function(){ if (off || inAct) return; inAct = true; send({ realtimeInput: { activityStart: {} } }); };
-  api.end = function(){ if (off || !inAct) return; inAct = false; if (send({ realtimeInput: { activityEnd: {} } })) api.turns++; };
-  api.audio = function(fr){ if (off) return; var m = { realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data: b64(fr) } } }; if (!send(m)) { q.push(m); if (q.length > 600) q.shift(); } };
+  // Google drops a piece that is opened while it is still answering the previous one (measured on a real noisy visit:
+  // every second piece was lost). So a new piece opens only once the answer is complete; the talk in between waits
+  // here (up to 60 s, also while the link is down) and goes out at the start of the next piece. No audio is lost.
+  function aud(fr){ return { realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data: b64(fr) } } }; }
+  function openPiece(){ if (open || busy || !ready) return; if (!send({ realtimeInput: { activityStart: {} } })) return; open = true; var h = hold; hold = []; h.forEach(function(f){ send(aud(f)); }); }
+  function closePiece(){ if (!open) return; open = false; if (send({ realtimeInput: { activityEnd: {} } })) { api.turns++; busy = true; clearTimeout(busyT); busyT = setTimeout(free, 6000); } }
+  function free(){ clearTimeout(busyT); busy = false; if (talk || hold.length) { openPiece(); if (!talk) closePiece(); } }
+  api.start = function(){ if (off) return; talk = true; openPiece(); };
+  api.end = function(){ if (off) return; talk = false; if (open) closePiece(); else if (hold.length && !busy && ready) { openPiece(); closePiece(); } };
+  api.audio = function(fr){ if (off) return; if (open && send(aud(fr))) return; hold.push(fr); if (hold.length > 600) hold.shift(); };
   api.connect = function(){
     if (off) { st(LK ? 'AI: off on this phone' : 'AI: off (recording only)', 'warn'); return; }
     if (stopped || ws) return;
@@ -310,33 +317,31 @@ var live = (function(){
     // Each socket only ever touches itself: an old socket closing late must not knock out the new one.
     me.onopen = function(){ if (ws !== me) return; var s = { model: 'models/' + MODEL }; if (S.handle) s.sessionResumption = { handle: S.handle }; me.send(JSON.stringify({ setup: s })); };
     me.onmessage = function(e){ if (ws !== me) return; (typeof e.data === 'string' ? Promise.resolve(e.data) : e.data.text()).then(onMsg, function(){}); };
-    me.onclose = function(e){ if (ws !== me) return; ws = null; ready = false; var why = String(e.reason || '');
+    me.onclose = function(e){ if (ws !== me) return; ws = null; ready = false; open = false; busy = false; var why = String(e.reason || '');
       if (stopped) return;
       if (/used too many times|expired|invalid|not supported|permission|API key/i.test(why) || e.code === 1008) { off = true; st('AI: off, recording continues', 'warn'); return; }
       later(); };
     me.onerror = function(){};
   };
-  function later(){ ws = null; ready = false; if (stopped || off) return; retry++; st('AI: reconnecting', 'warn'); clearTimeout(t); t = setTimeout(api.connect, [1000, 2000, 5000, 10000, 20000, 30000][Math.min(retry - 1, 5)]); }
+  function later(){ ws = null; ready = false; open = false; busy = false; if (stopped || off) return; retry++; st('AI: reconnecting', 'warn'); clearTimeout(t); t = setTimeout(api.connect, [1000, 2000, 5000, 10000, 20000, 30000][Math.min(retry - 1, 5)]); }
   api.kick = function(){ if (!ws && !off && !stopped && (S.phase === 'live' || S.phase === 'paused')) { clearTimeout(t); api.connect(); } };
   api.stop = function(){ stopped = true; clearTimeout(t); if (ws) try { ws.close(); } catch (e) {} ws = null; endLine(); };
   function endLine(){ if (cur.trim()) { S.lines.push({ s: Math.max(0, secs() - 2), x: cur.trim() }); if (S.lines.length > 3000) S.lines.shift(); save(); } cur = ''; }
   function onMsg(txt){
     var m; try { m = JSON.parse(txt); } catch (e) { return; }
     if (m.setupComplete) {
-      ready = true; retry = 0; st('AI: listening', 'ok');
-      var b = q; q = [];
-      if (b.length || inAct) send({ realtimeInput: { activityStart: {} } });           // a new link knows nothing of the piece in progress
-      b.forEach(function(x){ send(x); });
-      if (b.length && !inAct) { send({ realtimeInput: { activityEnd: {} } }); api.turns++; }
+      ready = true; retry = 0; open = false; busy = false; st('AI: listening', 'ok');
+      free();                                                                           // a new link knows nothing of the piece in progress: send what waited
       return;
     }
     if (m.sessionResumptionUpdate && m.sessionResumptionUpdate.newHandle) { S.handle = m.sessionResumptionUpdate.newHandle; save(); }
     if (m.usageMetadata) { S.tok += Number(m.usageMetadata.totalTokenCount) || 0; }
-    if (m.goAway) { var old = ws; ws = null; ready = false; endLine(); try { old.close(); } catch (e) {} api.connect(); return; }   // Google's 10-minute limit: carry on with the saved handle
+    if (m.goAway) { var old = ws; ws = null; ready = false; open = false; busy = false; endLine(); try { old.close(); } catch (e) {} api.connect(); return; }   // Google's 10-minute limit: carry on with the saved handle
     var sc = m.serverContent;
     if (sc) {
       if (sc.inputTranscription && sc.inputTranscription.text) { cur += sc.inputTranscription.text; curAt = Date.now(); lastTx = Date.now(); heard(cur); }
       if (sc.turnComplete || sc.generationComplete) { api.lastTurn = Date.now(); endLine(); }
+      if (sc.turnComplete && busy) free();
     }
     if (m.toolCall) {
       var calls = m.toolCall.functionCalls || [];
