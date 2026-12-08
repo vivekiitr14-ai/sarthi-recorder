@@ -347,15 +347,20 @@ var live = (function(){
       var calls = m.toolCall.functionCalls || [];
       DG.calls += calls.length; if (DG.firstCallSec < 0 && calls.length) DG.firstCallSec = secs();
       calls.forEach(apply);
-      send({ toolResponse: { functionResponses: calls.map(function(f){ return { id: f.id, name: f.name, response: { ok: true } }; }) } });
+      send({ toolResponse: { functionResponses: calls.map(function(f){ return { id: f.id, name: f.name, response: { result: 'saved. Do not repeat it. Call again only for new words that are said.' } }; }) } });
       renderPts(); tips();
     }
   }
-  // Only what was heard counts: no talk in the last minute means the update is ignored; progress never goes back.
+  // Only what was heard counts. The quote must match what Google's own speech-to-text heard in the last 2.5 minutes
+  // (same words in Devanagari or Roman script match). The live AI invents lines from background voices; this drops them.
+  function heardNear(){ var t0 = secs() - 150; return S.lines.filter(function(l){ return l.s >= t0; }).map(function(l){ return l.x; }).join(' ') + ' ' + cur; }
   function apply(f){
     var a = f.args || {}, now = Date.now();
     if (now - lastTx > 60000 || !String(a.quote || '').trim()) { api.ignored++; return; }
+    var H = heardNear();
     if (f.name === 'update_point') {
+      if (!EV.ok(a.quote, H, true)) { api.ignored++; return; }
+      if (!EV.ok(a.quote, H)) { a.cause = ''; a.fix = ''; a.state = 1; }                   // weak proof: the point was raised, nothing more
       var all = CTX.pts || [], own = function(pt, list, v){ return v && (pt[list] || []).indexOf(v) >= 0; };
       // A reason or fix that is an option of another point belongs to that point (the AI sometimes files it under the wrong one).
       var p = all.filter(function(x){ return x.k === a.k; })[0];
@@ -369,13 +374,35 @@ var live = (function(){
       S.pts[k] = { s: Math.max(c.s, s), cause: String(c.cause || a.cause || '').slice(0, 160), fix: String(c.fix || a.fix || '').slice(0, 160), quote: String(c.quote && c.s >= s ? c.quote : a.quote).slice(0, 200), at: s > c.s ? now : (c.at || now), t: secs() };
     } else if (f.name === 'flag') {
       var text = String(a.text || '').trim().slice(0, 200); if (!text) return;
-      if (S.flags.some(function(x){ return x.text.toLowerCase() === text.toLowerCase(); })) return;
+      if (!EV.ok(a.quote, H)) { api.ignored++; return; }
+      if (S.flags.some(function(x){ return x.text.toLowerCase() === text.toLowerCase() || EV.ok(a.quote, x.quote) || EV.ok(x.quote, a.quote); })) return;   // the same words again
       S.flags.push({ kind: ['concern', 'commitment', 'mismatch', 'risk'].indexOf(a.kind) >= 0 ? a.kind : 'concern', text: text, quote: String(a.quote).slice(0, 200), at: now, t: secs() });
       if (navigator.vibrate && /mismatch|risk/.test(a.kind)) try { navigator.vibrate(120); } catch (e) {}
     }
     save();
   }
   return api;
+})();
+
+// ════ Evidence: does a quote match what was heard? ════
+// Each word becomes its consonants, so the same word typed in Devanagari or Roman gives the same letters.
+var EV = (function(){
+  var DEV = { 'क':'k','ख':'k','ग':'g','घ':'g','ङ':'n','च':'c','छ':'c','ज':'j','झ':'j','ञ':'n','ट':'t','ठ':'t','ड':'d','ढ':'d','ण':'n','त':'t','थ':'t','द':'d','ध':'d','न':'n','प':'p','फ':'f','ब':'b','भ':'b','म':'m','र':'r','ल':'l','ळ':'l','व':'v','श':'s','ष':'s','स':'s','ं':'n','ँ':'n' };
+  function sk(w){
+    w = String(w).toLowerCase(); if (w.normalize) w = w.normalize('NFC');
+    if (/[ऀ-ॿ]/.test(w)) { var o = '', i, ch; w = w.replace(/़/g, ''); for (i = 0; i < w.length; i++) { ch = w.charAt(i); o += DEV[ch] != null ? DEV[ch] : /[0-9]/.test(ch) ? ch : ''; } return o; }
+    return w.replace(/ph/g, 'f').replace(/ch/g, 'c').replace(/sh/g, 's').replace(/c/g, 'k').replace(/x/g, 'ks').replace(/z/g, 'j').replace(/q/g, 'k').replace(/w/g, 'v').replace(/[^a-z0-9]/g, '').replace(/[aeiouyh]/g, '');
+  }
+  var STOP = {}; 'hai hain ka ki ke ko se me mein main sir ji jo vo wo ye yeh to aur bhi nahi nahin hoga hogi ho hua kya kar karo kiya raha rahe rahi tha thi the ek is us un in par pe na haan ha bas toh ab sab kuch koi jab tab hum ham aap aapka aapke aapki mera mere meri apna apne a an it of and or on for'.split(' ').forEach(function(w){ STOP[sk(w)] = 1; });
+  function toks(t){ return String(t || '').split(/[\s,.!?;:।"'()\-]+/).map(sk).filter(function(s){ return s.length >= 2 && !STOP[s]; }); }
+  // Strict (a reason, fix or flag): 3+ words of the quote heard and 60% of it, or all of a 2-3 word quote. Loose (a point raised): 2 words and 40%.
+  function ok(quote, heard, loose){
+    var q = toks(quote); if (q.length < 2) return false;
+    var h = toks(heard), hs = {}, m = 0; h.forEach(function(x){ hs[x] = 1; });
+    q.forEach(function(s){ if (hs[s] || (s.length >= 3 && h.some(function(x){ return x.length >= 3 && (x.indexOf(s) === 0 || s.indexOf(x) === 0); }))) m++; });
+    return loose ? m >= 2 && m / q.length >= 0.4 : (m >= 3 && m / q.length >= 0.6) || (q.length <= 3 && m === q.length);
+  }
+  return { ok: ok, sk: sk };
 })();
 
 // ════ What the FRM sees ════
